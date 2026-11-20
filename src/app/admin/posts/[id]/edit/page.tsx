@@ -2,7 +2,8 @@ import { notFound, redirect } from "next/navigation";
 import { isAuthed } from "@/lib/auth";
 import AdminShell from "@/components/admin/AdminShell";
 import PostEditor from "@/components/admin/PostEditor";
-import { getPostByIdAdmin } from "@/lib/blog";
+import MergePostPanel from "@/components/admin/MergePostPanel";
+import { getAllPostsAdmin, getPostByIdAdmin, getSlugRedirect } from "@/lib/blog";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,15 @@ export default async function EditPostPage(
   const { id } = await params;
   const post = await getPostByIdAdmin(id);
   if (!post) notFound();
+
+  const [siblings, redirectsTo] = await Promise.all([
+    getAllPostsAdmin(post.language),
+    getSlugRedirect(post.slug, post.language),
+  ]);
+  const mergeTargets = siblings
+    .filter((p) => p.id !== post.id && p.status === "published")
+    .map((p) => ({ id: p.id, title: p.title, slug: p.slug }))
+    .sort((a, b) => a.title.localeCompare(b.title, post.language));
 
   return (
     <AdminShell>
@@ -33,6 +43,19 @@ export default async function EditPostPage(
         )}
       </div>
       <PostEditor initial={post} />
+      {/* Outside PostEditor: it is itself a <form>, and forms can't nest. */}
+      <div className="mt-6 lg:grid lg:grid-cols-12 lg:gap-6">
+        <div className="lg:col-span-8">
+          <MergePostPanel
+            postId={post.id}
+            postTitle={post.title}
+            language={post.language}
+            isLive={post.status === "published"}
+            targets={mergeTargets}
+            redirectsTo={redirectsTo}
+          />
+        </div>
+      </div>
     </AdminShell>
   );
 }

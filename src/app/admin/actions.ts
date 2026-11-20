@@ -10,6 +10,7 @@ import {
 } from "@/lib/auth";
 import { ensureInitialized, getPool } from "@/lib/db";
 import { slugify } from "@/lib/blog";
+import { mergePostInto, type MergeResult } from "@/lib/postMerge";
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_IMAGE_BYTES,
@@ -385,6 +386,41 @@ export async function savePostAction(formData: FormData) {
 
   revalidatePath(`/${input.language}/blog`);
   revalidatePath(`/${input.language}/blog/${input.slug}`);
+  revalidatePath("/admin/dashboard");
+  redirect("/admin/dashboard");
+}
+
+// Fold a weaker article into a stronger one: unpublish it and 301 its URL
+// (and any older URLs that already redirected to it) to the target.
+export async function mergePostAction(
+  formData: FormData
+): Promise<{ ok: false; error: string } | undefined> {
+  await requireAuth();
+  const fromId = String(formData.get("id") ?? "").trim();
+  const intoId = String(formData.get("target_id") ?? "").trim();
+  await ensureInitialized();
+  const client = await getPool().connect();
+  let result: MergeResult;
+  try {
+    await client.query("BEGIN");
+    result = await mergePostInto(client, fromId, intoId);
+    await client.query(result.ok ? "COMMIT" : "ROLLBACK");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    return { ok: false, error: (err as Error).message || "Merge failed." };
+  } finally {
+    client.release();
+  }
+  if (!result.ok) return result;
+
+  console.log(
+    `[admin] merged ${result.language}/${result.fromSlug} -> ${result.language}/${result.toSlug}` +
+      ` (${result.repointed} older redirect(s) repointed)`
+  );
+  revalidatePath(`/${result.language}/blog`);
+  // Encoded: Arabic slugs end up in response headers, which must be ASCII.
+  revalidatePath(`/${result.language}/blog/${encodeURIComponent(result.fromSlug)}`);
+  revalidatePath(`/${result.language}/blog/${encodeURIComponent(result.toSlug)}`);
   revalidatePath("/admin/dashboard");
   redirect("/admin/dashboard");
 }

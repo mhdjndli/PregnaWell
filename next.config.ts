@@ -13,6 +13,11 @@ const nextConfig: NextConfig = {
       },
       // Legacy unprefixed paths → English locale
       { source: "/story", destination: "/en/story", permanent: true },
+      // Old-site paths Google still shows (www.pregnawell.com/our-story ranked
+      // #1 for brand queries and 404ed after the host redirect).
+      { source: "/our-story", destination: "/en/story", permanent: true },
+      { source: "/:locale(en|ar)/our-story", destination: "/:locale/story", permanent: true },
+      { source: "/testimonials", destination: "/en/testimonials", permanent: true },
       { source: "/blog", destination: "/en/blog", permanent: true },
       { source: "/blog/:slug", destination: "/en/blog/:slug", permanent: true },
     ];

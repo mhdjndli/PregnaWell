@@ -18,7 +18,15 @@ export async function generateMetadata({
   return pageMetadata({
     locale,
     path: "/story",
-    title: dict.nav.story,
+    // "Story" alone tells searchers nothing; brand and "who is" queries
+    // land here, so name the person and her qualification.
+    // Absolute: the brand is already in it, so skip the "| PregnaWell" suffix.
+    title: {
+      absolute:
+        locale === "ar"
+          ? "مها حُمُّص، أخصائية التغذية الإكلينيكية ومؤسِّسة PregnaWell"
+          : "Maha Hommos, Clinical Dietitian & Founder of PregnaWell",
+    },
     description: dict.story.intro,
   });
 }

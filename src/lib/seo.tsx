@@ -71,6 +71,41 @@ export function pageMetadata(opts: PageMetadataOptions): Metadata {
   };
 }
 
+const FOUNDER = {
+  en: "Maha Hommos",
+  ar: "مها حُمُّص",
+  jobTitle: { en: "Clinical Dietitian", ar: "أخصائية تغذية إكلينيكية" },
+};
+
+// Posts store the byline in English ("Maha Hommos", the relay default);
+// Arabic pages show her Arabic name. Other authors pass through unchanged.
+export function authorName(author: string | null | undefined, locale: Locale): string {
+  if (!author || author.trim() === FOUNDER.en) return FOUNDER[locale];
+  return author;
+}
+
+// The article author as a Person with credentials and profiles, so search
+// engines can tie the post to a qualified, identifiable expert.
+export function authorJsonLd(author: string | null | undefined, locale: Locale) {
+  const name = authorName(author, locale);
+  if (name !== FOUNDER[locale]) return { "@type": "Person", name };
+  return {
+    "@type": "Person",
+    name,
+    alternateName: locale === "ar" ? FOUNDER.en : FOUNDER.ar,
+    jobTitle: FOUNDER.jobTitle[locale],
+    url: `${SITE_URL}/${locale}/story`,
+    worksFor: { "@type": "Organization", name: SITE_NAME, url: SITE_URL },
+    sameAs: [
+      site.social.instagram,
+      site.social.youtube,
+      site.social.linkedin,
+      site.social.facebook,
+      site.social.tiktok,
+    ],
+  };
+}
+
 export function organizationJsonLd() {
   return {
     "@context": "https://schema.org",
@@ -82,7 +117,7 @@ export function organizationJsonLd() {
     founder: {
       "@type": "Person",
       name: "Maha Hommos",
-      jobTitle: "Clinical Nutritionist",
+      jobTitle: FOUNDER.jobTitle.en,
       sameAs: [site.social.instagram, site.social.youtube, site.social.linkedin],
     },
     sameAs: Object.values(site.social),

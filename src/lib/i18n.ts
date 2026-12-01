@@ -125,6 +125,7 @@ type Dict = {
     empty: { title: string; body: string };
     minRead: string;
     backAll: string;
+    related: string;
     by: string;
     filters: { all: string };
     keepGoing: { eyebrow: string; title: string; body: string };
@@ -416,6 +417,7 @@ PregnaWell now spans a free masterclass, a fertility self-assessment, and an ong
     },
     minRead: "min read",
     backAll: "All articles",
+    related: "Keep reading",
     by: "by",
     filters: { all: "All" },
     keepGoing: {
@@ -692,7 +694,7 @@ const ar: Dict = {
 
 ## لماذا وُجدت PregnaWell
 
-*(نص المؤسِّسة قيد الإعداد.)* بدأت مها PregnaWell بعد سنوات من رؤية النمط ذاته يتكرر: نساء يصلن مرهقات، ناقصات المعلومات، وغير مدعومات, حتى مع أفضل أنظمة الرعاية حولهن. PregnaWell هي الجسر: بين العيادة والمطبخ، بين التحاليل والتجربة المعاشة، بين الكتاب والمرأة التي تحمل الفحص.
+بدأت مها PregnaWell بعد سنوات من رؤية النمط ذاته يتكرر: نساء يصلن مرهقات، ناقصات المعلومات، وغير مدعومات, حتى مع أفضل أنظمة الرعاية حولهن. PregnaWell هي الجسر: بين العيادة والمطبخ، بين التحاليل والتجربة المعاشة، بين الكتاب والمرأة التي تحمل الفحص.
 
 > «أريد كل امرأة أن تشعر كما تستحق أن تشعر في أهم مرحلة من حياتها, مُطّلعة، مُستعدّة، ومُحاطة بالدفء.»
 
@@ -729,6 +731,7 @@ const ar: Dict = {
     },
     minRead: "دقيقة قراءة",
     backAll: "كل المقالات",
+    related: "تابعي القراءة",
     by: "بقلم",
     filters: { all: "الكل" },
     keepGoing: {

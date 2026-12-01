@@ -2,10 +2,17 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 import type { Metadata } from "next";
-import { formatDate, getPublicSlugs, getPublicPost, getSlugRedirect } from "@/lib/blog";
+import {
+  formatDate,
+  getPublicPosts,
+  getPublicSlugs,
+  getPublicPost,
+  getSlugRedirect,
+} from "@/lib/blog";
 import { categoryLabel, getDict, isLocale, locales, type Locale } from "@/lib/i18n";
 import { site } from "@/lib/site";
-import { JsonLd, pageMetadata, SITE_NAME, SITE_URL } from "@/lib/seo";
+import { authorJsonLd, authorName, JsonLd, pageMetadata, SITE_NAME, SITE_URL } from "@/lib/seo";
+import { closestSlug, relatedPosts } from "@/lib/related";
 import BlogCtaTracker from "@/components/BlogCtaTracker";
 
 type Params = { locale: string; slug: string };
@@ -84,7 +91,20 @@ export default async function BlogPostPage(
         permanentRedirect(`/${other}/blog/${encodeURIComponent(renamedElsewhere)}`);
       }
     }
+    // Mangled slugs (typos, stray letters from other scripts, truncations)
+    // that AI answers and translated results cite: send them to the article
+    // they clearly meant instead of a 404.
+    const slugs = await getPublicSlugs(locale);
+    const near = closestSlug(slug, slugs);
+    if (near) permanentRedirect(`/${locale}/blog/${encodeURIComponent(near)}`);
     notFound();
+  }
+  const library = await getPublicPosts(locale);
+  const related = relatedPosts(post, library, 3);
+  // Topic-light posts still get three onward links: fill with the newest.
+  for (const p of library) {
+    if (related.length >= 3) break;
+    if (p.slug !== post.slug && !related.includes(p)) related.push(p);
   }
   const dict = getDict(locale);
   const dir = post.language === "ar" ? "rtl" : "ltr";
@@ -104,11 +124,7 @@ export default async function BlogPostPage(
     dateModified: post.updatedAt,
     inLanguage: post.language,
     mainEntityOfPage: canonicalUrl,
-    author: {
-      "@type": "Person",
-      name: post.author ?? "Maha Hommos",
-      url: `${SITE_URL}/${locale}/story`,
-    },
+    author: authorJsonLd(post.author, locale),
     publisher: {
       "@type": "Organization",
       name: SITE_NAME,
@@ -152,7 +168,7 @@ export default async function BlogPostPage(
                 )}
                 <span>{formatDate(post.publishAt, locale)}</span>
                 <span>· {post.readingMinutes} {dict.blog.minRead}</span>
-                {post.author && <span>· {dict.blog.by} {post.author}</span>}
+                {post.author && <span>· {dict.blog.by} {authorName(post.author, locale)}</span>}
               </div>
 
               <div dir={dir} lang={post.language}>
@@ -182,7 +198,7 @@ export default async function BlogPostPage(
               {post.author && (
                 <div className="mt-3 flex" dir={dir}>
                   <span className="inline-flex items-center gap-2 rounded-full bg-[var(--brand-cream)] px-4 py-1.5 text-xs font-semibold text-[var(--brand-purple-deep)] ring-1 ring-[var(--brand-purple)]/10">
-                    {dict.blog.by} {post.author}
+                    {dict.blog.by} {authorName(post.author, locale)}
                   </span>
                 </div>
               )}
@@ -202,6 +218,33 @@ export default async function BlogPostPage(
                     </span>
                   ))}
                 </div>
+              )}
+
+              {/* Who wrote this, and why she's qualified to: the trust signal
+                  health (YMYL) content is judged on, and a path to /story. */}
+              {authorName(post.author, locale) === authorName(null, locale) && (
+                <aside
+                  className="mt-10 flex gap-4 rounded-2xl bg-[var(--brand-cream)] p-5 ring-1 ring-[var(--brand-purple)]/10"
+                  dir={dir}
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs uppercase tracking-[0.2em] font-semibold text-[var(--brand-rose)]">
+                      {dict.founder.eyebrow}
+                    </p>
+                    <p className="mt-1 font-display text-lg text-[var(--brand-purple-deep)]">
+                      {authorName(null, locale)}
+                    </p>
+                    <p className="mt-1 text-sm text-[var(--brand-muted)] leading-relaxed">
+                      {dict.founder.body}
+                    </p>
+                    <Link
+                      href={`/${locale}/story`}
+                      className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-[var(--brand-purple)] hover:text-[var(--brand-rose)]"
+                    >
+                      {dict.nav.story} <span aria-hidden className="arrow-end">→</span>
+                    </Link>
+                  </div>
+                </aside>
               )}
             </div>
           </div>
@@ -260,6 +303,42 @@ export default async function BlogPostPage(
               </div>
             );
           })()}
+
+          {related.length > 0 && (
+            <nav className="mt-12" aria-labelledby="related-heading" dir={dir}>
+              <h2
+                id="related-heading"
+                className="font-display text-2xl text-[var(--brand-purple-deep)]"
+              >
+                {dict.blog.related}
+              </h2>
+              <ul className="mt-5 grid gap-4 sm:grid-cols-3">
+                {related.map((p) => (
+                  <li key={p.slug}>
+                    <Link
+                      href={`/${locale}/blog/${encodeURIComponent(p.slug)}`}
+                      className="group block h-full overflow-hidden rounded-2xl bg-white ring-1 ring-[var(--brand-purple)]/10 hover:ring-[var(--brand-rose)]/40 transition"
+                    >
+                      {p.cover && (
+                        <Image
+                          src={p.cover}
+                          alt=""
+                          width={640}
+                          height={360}
+                          className="block w-full h-auto aspect-video object-cover"
+                          sizes="(max-width: 640px) 100vw, 256px"
+                          unoptimized={!p.cover.startsWith("/")}
+                        />
+                      )}
+                      <span className="block p-4 text-sm font-semibold leading-snug text-[var(--brand-purple-deep)] group-hover:text-[var(--brand-rose)]">
+                        {p.title}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          )}
         </div>
       </div>
     </article>

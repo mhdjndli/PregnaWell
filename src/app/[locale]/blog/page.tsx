@@ -18,7 +18,10 @@ export async function generateMetadata({
   return pageMetadata({
     locale,
     path: "/blog",
-    title: dict.nav.blog,
+    title:
+      locale === "ar"
+        ? "مقالات تغذية الحامل والخصوبة وما بعد الولادة"
+        : "Pregnancy, Fertility & Postpartum Nutrition Articles",
     description: dict.blog.subtitle,
   });
 }

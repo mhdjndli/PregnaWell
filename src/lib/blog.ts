@@ -195,6 +195,15 @@ export { formatDate } from "./format";
 
 export { slugify } from "./slug";
 
+// Every old article address and the slug it now 301s to.
+export async function getAllSlugRedirects(): Promise<{ language: string; oldSlug: string; newSlug: string }[]> {
+  await ensureInitialized();
+  const { rows } = await getPool().query<{ language: string; old_slug: string; new_slug: string }>(
+    `SELECT language, old_slug, new_slug FROM slug_redirects`
+  );
+  return rows.map((r) => ({ language: r.language, oldSlug: r.old_slug, newSlug: r.new_slug }));
+}
+
 // Where an old slug 301s to (see slug_redirects in db.ts). Returns the
 // current slug for `slug` in `language`, or null when no redirect exists.
 export async function getSlugRedirect(

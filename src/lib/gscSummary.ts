@@ -1,6 +1,6 @@
 import "server-only";
 import { ensureInitialized, getPool } from "@/lib/db";
-import { getPublicPosts } from "@/lib/blog";
+import { getAllSlugRedirects, getPublicPosts } from "@/lib/blog";
 import { countryAlpha2, countryName } from "@/lib/countryCodes";
 import { locales } from "@/lib/i18n";
 import {
@@ -22,6 +22,41 @@ export type RangeDays = (typeof RANGES)[number];
 export function parseRangeDays(value: unknown): RangeDays {
   const parsed = Number(value);
   return (RANGES as readonly number[]).includes(parsed) ? (parsed as RangeDays) : 28;
+}
+
+// A fixed window in the past (a monthly report for October, say) instead of
+// "the last N days". Google keeps about 16 months of data.
+export type CustomRange = { start: string; end: string };
+const MAX_CUSTOM_DAYS = 180;
+const HISTORY_DAYS = 480;
+const DAY_MS = 86_400_000;
+
+// Returns null when neither date is given, or the reason the pair can't be
+// used. Rejecting beats quietly answering with a different period.
+export function parseCustomRange(
+  start: string | null,
+  end: string | null,
+  now = new Date()
+): { range: CustomRange } | { error: string } | null {
+  if (start === null && end === null) return null;
+  const at = (value: string | null): number | null => {
+    if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const ms = Date.parse(`${value}T00:00:00Z`);
+    return Number.isFinite(ms) && isoDay(new Date(ms)) === value ? ms : null;
+  };
+  const s = at(start);
+  const e = at(end);
+  if (s === null || e === null) return { error: "start and end must both be valid dates (YYYY-MM-DD)." };
+  if (s > e) return { error: "start must not be after end." };
+  const days = (e - s) / DAY_MS + 1;
+  if (days > MAX_CUSTOM_DAYS) return { error: `The range can be at most ${MAX_CUSTOM_DAYS} days.` };
+  const latest = Date.parse(`${rangeDates(7, now).end}T00:00:00Z`);
+  if (e > latest) return { error: `Search data is only complete up to ${isoDay(new Date(latest))}.` };
+  // The comparison period before it has to be inside Google's history too.
+  if (s - days * DAY_MS < latest - HISTORY_DAYS * DAY_MS) {
+    return { error: "That range is too old: Google keeps about 16 months of data." };
+  }
+  return { range: { start: start as string, end: end as string } };
 }
 
 export type InspectionRecord = {
@@ -85,7 +120,7 @@ export type ContentStat = {
 
 export type GscPerformanceSummary = {
   site: string;
-  days: RangeDays;
+  days: number;
   range: { start: string; end: string; prevStart: string; prevEnd: string };
   totals: { current: Totals; previous: Totals };
   series: { date: string; clicks: number; impressions: number; ctr: number; position: number }[];
@@ -137,22 +172,33 @@ function isoDay(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function rangeDates(days: RangeDays): GscPerformanceSummary["range"] {
+export function rangeDates(days: RangeDays, now = new Date()): GscPerformanceSummary["range"] {
   // Search data lags ~2 days behind; end the window there so the last
   // datapoints aren't misleading zeroes.
-  const end = new Date();
+  const end = new Date(now);
   end.setUTCDate(end.getUTCDate() - 2);
   const start = new Date(end);
   start.setUTCDate(start.getUTCDate() - (days - 1));
+  return withPrevious({ start: isoDay(start), end: isoDay(end) }).range;
+}
+
+// Adds the period of the same length just before, used for comparison.
+function withPrevious(custom: CustomRange): { days: number; range: GscPerformanceSummary["range"] } {
+  const start = new Date(`${custom.start}T00:00:00Z`);
+  const end = new Date(`${custom.end}T00:00:00Z`);
+  const days = Math.round((end.getTime() - start.getTime()) / DAY_MS) + 1;
   const prevEnd = new Date(start);
   prevEnd.setUTCDate(prevEnd.getUTCDate() - 1);
   const prevStart = new Date(prevEnd);
   prevStart.setUTCDate(prevStart.getUTCDate() - (days - 1));
   return {
-    start: isoDay(start),
-    end: isoDay(end),
-    prevStart: isoDay(prevStart),
-    prevEnd: isoDay(prevEnd),
+    days,
+    range: {
+      start: isoDay(start),
+      end: isoDay(end),
+      prevStart: isoDay(prevStart),
+      prevEnd: isoDay(prevEnd),
+    },
   };
 }
 
@@ -212,19 +258,22 @@ const SEARCH_TYPES: SearchType[] = ["web", "image", "video", "news", "discover",
 // The dashboard and the partner feed can be hit repeatedly; Google refreshes
 // this data a few times a day, so a short in-process cache saves quota.
 const CACHE_TTL_MS = 5 * 60_000;
-const summaryCache = new Map<RangeDays, { at: number; promise: Promise<GscPerformanceSummary> }>();
+const summaryCache = new Map<string, { at: number; promise: Promise<GscPerformanceSummary> }>();
 
-export function getPerformanceSummary(days: RangeDays): Promise<GscPerformanceSummary> {
-  const hit = summaryCache.get(days);
+export function getPerformanceSummary(period: RangeDays | CustomRange): Promise<GscPerformanceSummary> {
+  const key = typeof period === "number" ? String(period) : `${period.start}:${period.end}`;
+  const hit = summaryCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
-  const promise = buildPerformanceSummary(days);
-  summaryCache.set(days, { at: Date.now(), promise });
-  promise.catch(() => summaryCache.delete(days));
+  // Custom ranges make the key space open-ended, so drop what has expired.
+  for (const [k, v] of summaryCache) if (Date.now() - v.at >= CACHE_TTL_MS) summaryCache.delete(k);
+  const promise = buildPerformanceSummary(period);
+  summaryCache.set(key, { at: Date.now(), promise });
+  promise.catch(() => summaryCache.delete(key));
   return promise;
 }
 
-async function buildPerformanceSummary(days: RangeDays): Promise<GscPerformanceSummary> {
-  const range = rangeDates(days);
+async function buildPerformanceSummary(period: RangeDays | CustomRange): Promise<GscPerformanceSummary> {
+  const { days, range } = withPrevious(typeof period === "number" ? rangeDates(period) : period);
   const { start, end, prevStart, prevEnd } = range;
   const cur = { startDate: start, endDate: end };
   const prev = { startDate: prevStart, endDate: prevEnd };
@@ -243,6 +292,7 @@ async function buildPerformanceSummary(days: RangeDays): Promise<GscPerformanceS
     searchTypes,
     sitemaps,
     posts,
+    slugRedirects,
   ] = await Promise.all([
     querySearchAnalytics({ ...cur, dimensions: ["date"] }),
     querySearchAnalytics(cur),
@@ -267,6 +317,8 @@ async function buildPerformanceSummary(days: RangeDays): Promise<GscPerformanceS
     ),
     listSitemaps(),
     Promise.all(locales.map((l) => getPublicPosts(l))).then((lists) => lists.flat()),
+    // Without the table, old addresses just go uncounted, as they used to.
+    getAllSlugRedirects().catch(() => []),
   ]);
 
   const daily = dailyRows.sort((a, b) => (a.keys?.[0] ?? "").localeCompare(b.keys?.[0] ?? ""));
@@ -407,6 +459,17 @@ async function buildPerformanceSummary(days: RangeDays): Promise<GscPerformanceS
     .slice(0, MOVER_LIMIT);
 
   // --- Published articles joined with their performance -------------------
+  // Traffic an article earned under an earlier slug (renamed or merged since)
+  // counts toward the article it redirects to now.
+  const articleKey = (language: string, slug: string) => `/${language}/blog/${slug}`;
+  const liveKeys = new Set(posts.map((p) => articleKey(p.language, p.slug)));
+  const movedTo = new Map(
+    slugRedirects.map((r) => [articleKey(r.language, r.oldSlug), articleKey(r.language, r.newSlug)])
+  );
+  const articleKeyOf = (url: string): string => {
+    const key = contentKey(url);
+    return liveKeys.has(key) ? key : (movedTo.get(key) ?? key);
+  };
   const pageRowsByKey = new Map<string, SearchAnalyticsRow[]>();
   const prevPageRowsByKey = new Map<string, SearchAnalyticsRow[]>();
   for (const [rows, map] of [
@@ -414,7 +477,7 @@ async function buildPerformanceSummary(days: RangeDays): Promise<GscPerformanceS
     [prevPageRows, prevPageRowsByKey],
   ] as const) {
     for (const r of rows) {
-      const key = contentKey(r.keys?.[0] ?? "");
+      const key = articleKeyOf(r.keys?.[0] ?? "");
       const list = map.get(key);
       if (list) list.push(r);
       else map.set(key, [r]);
@@ -422,7 +485,7 @@ async function buildPerformanceSummary(days: RangeDays): Promise<GscPerformanceS
   }
   const queriesByKey = new Map<string, QueryPageStat[]>();
   for (const qp of queryPages) {
-    const key = contentKey(qp.url);
+    const key = articleKeyOf(qp.url);
     const list = queriesByKey.get(key);
     if (list) list.push(qp);
     else queriesByKey.set(key, [qp]);
@@ -430,7 +493,7 @@ async function buildPerformanceSummary(days: RangeDays): Promise<GscPerformanceS
   const content: ContentStat[] = posts.map((post) => {
     const url = `https://pregnawell.com/${post.language}/blog/${encodeURIComponent(post.slug)}`;
     const key = contentKey(url);
-    // Sum across hosts so www-era impressions still count for the article.
+    // Sum across hosts and old slugs so earlier impressions still count.
     const curRows = pageRowsByKey.get(key) ?? [];
     const prevRows = prevPageRowsByKey.get(key) ?? [];
     const topQueries = new Map<string, { query: string; clicks: number; impressions: number; weighted: number }>();

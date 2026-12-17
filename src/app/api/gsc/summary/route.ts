@@ -4,6 +4,7 @@ import { isGscConfigured } from "@/lib/searchConsole";
 import {
   getCachedInspections,
   getPerformanceSummary,
+  parseCustomRange,
   parseRangeDays,
   type GscPerformanceSummary,
   type InspectionRecord,
@@ -15,6 +16,12 @@ export const runtime = "nodejs";
 
 // ===========================================================================
 // GET /api/gsc/summary?days=7|28|90|180   (default 28)
+// GET /api/gsc/summary?start=YYYY-MM-DD&end=YYYY-MM-DD   (both included)
+//
+// The second form is a fixed past period, up to 180 days, compared with the
+// same number of days before it. Dates it can't serve get a 400. Only
+// `performance` follows the dates: `content`, `indexing` and the sitemaps
+// list the site as it is today.
 //
 // Read-only feed of the /admin/search-console dashboard for trusted partner
 // dashboards (e.g. the EXEED agency dashboard). Same code path as the admin
@@ -81,12 +88,17 @@ export async function GET(request: Request) {
     );
   }
 
-  const days = parseRangeDays(new URL(request.url).searchParams.get("days"));
+  const params = new URL(request.url).searchParams;
+  const custom = parseCustomRange(params.get("start"), params.get("end"));
+  if (custom && "error" in custom) {
+    return NextResponse.json<SummaryResult>({ ok: false, error: custom.error }, { status: 400 });
+  }
+  const period = custom ? custom.range : parseRangeDays(params.get("days"));
 
   let performance: GscPerformanceSummary | null = null;
   let performanceError: string | null = null;
   try {
-    performance = await getPerformanceSummary(days);
+    performance = await getPerformanceSummary(period);
   } catch (err) {
     performanceError = (err as Error).message;
   }
